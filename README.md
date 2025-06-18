@@ -1,2 +1,2 @@
-# Pet NFT Tamagotchi 
+
 
