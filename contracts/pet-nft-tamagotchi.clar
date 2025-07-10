@@ -30,7 +30,9 @@
     happiness: uint,
     hunger: uint,
     state: uint,
-    interactions: uint
+    interactions: uint,
+    xp: uint,
+    level: uint
 })
 
 (define-map pet-daily-interactions uint {
@@ -61,6 +63,56 @@
 
 (define-read-only (get-current-day)
     (/ stacks-block-height blocks-per-day)
+)
+
+(define-read-only (calculate-level (xp uint))
+    (if (< xp u100) u1
+        (if (< xp u300) u2
+            (if (< xp u600) u3
+                (if (< xp u1000) u4
+                    (if (< xp u1500) u5
+                        (+ u5 (/ (- xp u1500) u500))
+                    )
+                )
+            )
+        )
+    )
+)
+
+(define-read-only (get-xp-for-next-level (current-xp uint))
+    (let (
+        (current-level (calculate-level current-xp))
+    )
+    (if (is-eq current-level u1) u100
+        (if (is-eq current-level u2) u300
+            (if (is-eq current-level u3) u600
+                (if (is-eq current-level u4) u1000
+                    (if (is-eq current-level u5) u1500
+                        (+ u1500 (* (- current-level u5) u500))
+                    )
+                )
+            )
+        )
+    )
+    )
+)
+
+(define-private (award-xp (token-id uint) (xp-amount uint))
+    (match (map-get? pets token-id)
+        pet-data
+        (let (
+            (new-xp (+ (get xp pet-data) xp-amount))
+            (new-level (calculate-level new-xp))
+        )
+        (map-set pets token-id 
+            (merge pet-data { 
+                xp: new-xp,
+                level: new-level
+            })
+        )
+        true)
+        false
+    )
 )
 
 (define-read-only (calculate-pet-state (token-id uint))
@@ -108,7 +160,10 @@
             days-since-fed: (- current-day last-fed-day),
             days-since-played: (- current-day last-played-day),
             total-interactions: (get interactions pet-data),
-            is-alive: (is-pet-alive token-id)
+            is-alive: (is-pet-alive token-id),
+            xp: (get xp pet-data),
+            level: (get level pet-data),
+            xp-for-next-level: (get-xp-for-next-level (get xp pet-data))
         }))
         (err err-token-not-found)
     )
@@ -141,7 +196,9 @@
         happiness: u50,
         hunger: u50,
         state: pet-state-egg,
-        interactions: u0
+        interactions: u0,
+        xp: u0,
+        level: u1
     })
     (map-set pet-daily-interactions token-id {
         last-interaction-day: (get-current-day),
@@ -178,6 +235,8 @@
             interactions: (+ (get interactions pet-data) u1)
         })
     )
+    
+    (award-xp token-id u10)
     
     (map-set pet-daily-interactions token-id {
         last-interaction-day: current-day,
@@ -217,6 +276,8 @@
             interactions: (+ (get interactions pet-data) u1)
         })
     )
+    
+    (award-xp token-id u15)
     
     (map-set pet-daily-interactions token-id {
         last-interaction-day: current-day,
@@ -270,5 +331,20 @@
             )
             (err err-token-not-found)
         )
+    )
+)
+
+(define-public (train-pet (token-id uint))
+    (let (
+        (pet-data (unwrap! (map-get? pets token-id) (err err-token-not-found)))
+        (current-level (get level pet-data))
+    )
+    (asserts! (is-eq (some tx-sender) (nft-get-owner? pet-tamagotchi token-id)) (err err-not-token-owner))
+    (asserts! (is-pet-alive token-id) (err err-pet-dead))
+    (asserts! (not (is-eq (calculate-pet-state token-id) pet-state-egg)) (err err-pet-too-young))
+    
+    (update-pet-state token-id)
+    (award-xp token-id (+ u25 (* current-level u5)))
+    (ok true)
     )
 )
