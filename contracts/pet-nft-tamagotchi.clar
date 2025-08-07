@@ -6,6 +6,10 @@
 (define-constant err-already-fed-today (err u104))
 (define-constant err-already-played-today (err u105))
 (define-constant err-pet-too-young (err u106))
+(define-constant err-invalid-price (err u107))
+(define-constant err-not-listed (err u108))
+(define-constant err-insufficient-payment (err u109))
+(define-constant err-cannot-buy-own-pet (err u110))
 
 (define-constant pet-state-egg u0)
 (define-constant pet-state-baby u1)
@@ -41,6 +45,12 @@
     played-today: bool
 })
 
+(define-map pet-listings uint {
+    seller: principal,
+    price: uint,
+    listed-at: uint
+})
+
 (define-read-only (max-u (a uint) (b uint))
     (if (> a b) a b)
 )
@@ -55,6 +65,10 @@
 
 (define-read-only (get-pet-daily-stats (token-id uint))
     (map-get? pet-daily-interactions token-id)
+)
+
+(define-read-only (get-pet-listing (token-id uint))
+    (map-get? pet-listings token-id)
 )
 
 (define-read-only (get-owner (token-id uint))
@@ -346,5 +360,45 @@
     (update-pet-state token-id)
     (award-xp token-id (+ u25 (* current-level u5)))
     (ok true)
+    )
+)
+
+(define-public (list-pet-for-sale (token-id uint) (price uint))
+    (begin
+        (asserts! (is-eq (some tx-sender) (nft-get-owner? pet-tamagotchi token-id)) (err err-not-token-owner))
+        (asserts! (> price u0) (err err-invalid-price))
+        (asserts! (is-pet-alive token-id) (err err-pet-dead))
+        
+        (map-set pet-listings token-id {
+            seller: tx-sender,
+            price: price,
+            listed-at: stacks-block-height
+        })
+        (ok true)
+    )
+)
+
+(define-public (unlist-pet (token-id uint))
+    (let (
+        (listing (unwrap! (map-get? pet-listings token-id) (err err-not-listed)))
+    )
+    (asserts! (is-eq tx-sender (get seller listing)) (err err-not-token-owner))
+    (map-delete pet-listings token-id)
+    (ok true)
+    )
+)
+
+(define-read-only (get-marketplace-info (token-id uint))
+    (match (map-get? pet-listings token-id)
+        listing
+        (match (get-pet-status token-id)
+            pet-status
+            (ok {
+                listing: listing,
+                pet-status: pet-status
+            })
+            error (err error)
+        )
+        (err err-not-listed)
     )
 )
