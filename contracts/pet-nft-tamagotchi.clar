@@ -10,6 +10,16 @@
 (define-constant err-not-listed (err u108))
 (define-constant err-insufficient-payment (err u109))
 (define-constant err-cannot-buy-own-pet (err u110))
+(define-constant err-achievement-already-unlocked (err u111))
+
+(define-constant achievement-first-pet u0)
+(define-constant achievement-caring-owner u1)
+(define-constant achievement-power-trainer u2)
+(define-constant achievement-survivor u3)
+(define-constant achievement-collector u4)
+(define-constant achievement-merchant u5)
+(define-constant achievement-veteran u6)
+(define-constant achievement-master u7)
 
 (define-constant pet-state-egg u0)
 (define-constant pet-state-baby u1)
@@ -51,6 +61,20 @@
     listed-at: uint
 })
 
+(define-map player-achievements principal {
+    achievements: (list 10 uint),
+    total-pets-owned: uint,
+    total-interactions: uint,
+    pets-created: uint,
+    pets-sold: uint
+})
+
+(define-map achievement-data uint {
+    name: (string-ascii 32),
+    description: (string-ascii 64),
+    requirement: uint
+})
+
 (define-read-only (max-u (a uint) (b uint))
     (if (> a b) a b)
 )
@@ -69,6 +93,26 @@
 
 (define-read-only (get-pet-listing (token-id uint))
     (map-get? pet-listings token-id)
+)
+
+(define-read-only (get-player-achievements (player principal))
+    (default-to 
+        { achievements: (list), total-pets-owned: u0, total-interactions: u0, pets-created: u0, pets-sold: u0 }
+        (map-get? player-achievements player)
+    )
+)
+
+(define-read-only (get-achievement-info (achievement-id uint))
+    (map-get? achievement-data achievement-id)
+)
+
+(define-read-only (has-achievement (player principal) (achievement-id uint))
+    (let (
+        (player-data (get-player-achievements player))
+        (achievement-list (get achievements player-data))
+    )
+    (is-some (index-of achievement-list achievement-id))
+    )
 )
 
 (define-read-only (get-owner (token-id uint))
@@ -196,6 +240,56 @@
     )
 )
 
+(define-private (unlock-achievement (player principal) (achievement-id uint))
+    (let (
+        (player-data (get-player-achievements player))
+        (current-achievements (get achievements player-data))
+    )
+    (if (has-achievement player achievement-id)
+        false
+        (begin
+            (map-set player-achievements player 
+                (merge player-data { 
+                    achievements: (unwrap-panic (as-max-len? (append current-achievements achievement-id) u10))
+                })
+            )
+            true
+        )
+    )
+    )
+)
+
+(define-private (update-player-stats (player principal) (pets-created-delta uint) (interactions-delta uint) (pets-sold-delta uint))
+    (let (
+        (player-data (get-player-achievements player))
+    )
+    (map-set player-achievements player 
+        (merge player-data { 
+            pets-created: (+ (get pets-created player-data) pets-created-delta),
+            total-interactions: (+ (get total-interactions player-data) interactions-delta),
+            pets-sold: (+ (get pets-sold player-data) pets-sold-delta)
+        })
+    )
+    )
+)
+
+(define-private (check-and-unlock-achievements (player principal))
+    (let (
+        (player-data (get-player-achievements player))
+        (pets-created (get pets-created player-data))
+        (total-interactions (get total-interactions player-data))
+        (pets-sold (get pets-sold player-data))
+    )
+    (if (>= pets-created u1) (unlock-achievement player achievement-first-pet) false)
+    (if (>= total-interactions u100) (unlock-achievement player achievement-caring-owner) false)
+    (if (>= total-interactions u500) (unlock-achievement player achievement-power-trainer) false)
+    (if (>= total-interactions u1000) (unlock-achievement player achievement-veteran) false)
+    (if (>= pets-created u5) (unlock-achievement player achievement-collector) false)
+    (if (>= pets-sold u3) (unlock-achievement player achievement-merchant) false)
+    true
+    )
+)
+
 (define-public (mint-pet (name (string-ascii 32)))
     (let (
         (token-id (+ (var-get last-token-id) u1))
@@ -220,6 +314,9 @@
         played-today: true
     })
     (var-set last-token-id token-id)
+    
+    (update-player-stats tx-sender u1 u0 u0)
+    (check-and-unlock-achievements tx-sender)
     (ok token-id)
     )
 )
@@ -260,6 +357,8 @@
                           false)
     })
     
+    (update-player-stats tx-sender u0 u1 u0)
+    (check-and-unlock-achievements tx-sender)
     (ok true)
     )
 )
@@ -301,6 +400,8 @@
         played-today: true
     })
     
+    (update-player-stats tx-sender u0 u1 u0)
+    (check-and-unlock-achievements tx-sender)
     (ok true)
     )
 )
@@ -359,6 +460,9 @@
     
     (update-pet-state token-id)
     (award-xp token-id (+ u25 (* current-level u5)))
+    
+    (update-player-stats tx-sender u0 u1 u0)
+    (check-and-unlock-achievements tx-sender)
     (ok true)
     )
 )
@@ -400,5 +504,20 @@
             error (err error)
         )
         (err err-not-listed)
+    )
+)
+
+(define-public (initialize-achievements)
+    (begin
+        (asserts! (is-eq tx-sender contract-owner) (err err-owner-only))
+        (map-set achievement-data achievement-first-pet { name: "First Pet", description: "Mint your first pet", requirement: u1 })
+        (map-set achievement-data achievement-caring-owner { name: "Caring Owner", description: "Perform 100 interactions", requirement: u100 })
+        (map-set achievement-data achievement-power-trainer { name: "Power Trainer", description: "Perform 500 interactions", requirement: u500 })
+        (map-set achievement-data achievement-survivor { name: "Survivor", description: "Keep a pet alive for 30 days", requirement: u30 })
+        (map-set achievement-data achievement-collector { name: "Collector", description: "Own 5 pets", requirement: u5 })
+        (map-set achievement-data achievement-merchant { name: "Merchant", description: "Sell 3 pets", requirement: u3 })
+        (map-set achievement-data achievement-veteran { name: "Veteran", description: "Perform 1000 interactions", requirement: u1000 })
+        (map-set achievement-data achievement-master { name: "Master", description: "Reach level 10 with a pet", requirement: u10 })
+        (ok true)
     )
 )
