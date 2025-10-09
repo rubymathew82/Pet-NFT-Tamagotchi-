@@ -75,6 +75,33 @@
     requirement: uint
 })
 
+(define-map leaderboard-by-level uint {
+    token-id: uint,
+    pet-name: (string-ascii 32),
+    level: uint,
+    xp: uint,
+    owner: principal
+})
+
+(define-map leaderboard-by-interactions uint {
+    token-id: uint,
+    pet-name: (string-ascii 32),
+    interactions: uint,
+    owner: principal
+})
+
+(define-map leaderboard-by-age uint {
+    token-id: uint,
+    pet-name: (string-ascii 32),
+    age-in-days: uint,
+    owner: principal
+})
+
+(define-data-var leaderboard-level-size uint u0)
+(define-data-var leaderboard-interactions-size uint u0)
+(define-data-var leaderboard-age-size uint u0)
+(define-data-var max-leaderboard-entries uint u10)
+
 (define-read-only (max-u (a uint) (b uint))
     (if (> a b) a b)
 )
@@ -112,6 +139,45 @@
         (achievement-list (get achievements player-data))
     )
     (is-some (index-of achievement-list achievement-id))
+    )
+)
+
+(define-read-only (get-leaderboard-by-level (position uint))
+    (map-get? leaderboard-by-level position)
+)
+
+(define-read-only (get-leaderboard-by-interactions (position uint))
+    (map-get? leaderboard-by-interactions position)
+)
+
+(define-read-only (get-leaderboard-by-age (position uint))
+    (map-get? leaderboard-by-age position)
+)
+
+(define-read-only (get-top-pets-by-level (limit uint))
+    (let (
+        (size (var-get leaderboard-level-size))
+        (actual-limit (if (> limit size) size limit))
+    )
+    (map get-leaderboard-by-level (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9))
+    )
+)
+
+(define-read-only (get-top-pets-by-interactions (limit uint))
+    (let (
+        (size (var-get leaderboard-interactions-size))
+        (actual-limit (if (> limit size) size limit))
+    )
+    (map get-leaderboard-by-interactions (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9))
+    )
+)
+
+(define-read-only (get-top-pets-by-age (limit uint))
+    (let (
+        (size (var-get leaderboard-age-size))
+        (actual-limit (if (> limit size) size limit))
+    )
+    (map get-leaderboard-by-age (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9))
     )
 )
 
@@ -290,6 +356,122 @@
     )
 )
 
+(define-private (should-be-on-level-leaderboard (level uint) (xp uint))
+    (let (
+        (size (var-get leaderboard-level-size))
+        (max-entries (var-get max-leaderboard-entries))
+    )
+    (if (< size max-entries)
+        true
+        (match (map-get? leaderboard-by-level (- size u1))
+            last-entry (or (> level (get level last-entry)) (and (is-eq level (get level last-entry)) (> xp (get xp last-entry))))
+            true
+        )
+    )
+    )
+)
+
+(define-private (should-be-on-interactions-leaderboard (interactions uint))
+    (let (
+        (size (var-get leaderboard-interactions-size))
+        (max-entries (var-get max-leaderboard-entries))
+    )
+    (if (< size max-entries)
+        true
+        (match (map-get? leaderboard-by-interactions (- size u1))
+            last-entry (> interactions (get interactions last-entry))
+            true
+        )
+    )
+    )
+)
+
+(define-private (should-be-on-age-leaderboard (age-in-days uint))
+    (let (
+        (size (var-get leaderboard-age-size))
+        (max-entries (var-get max-leaderboard-entries))
+    )
+    (if (< size max-entries)
+        true
+        (match (map-get? leaderboard-by-age (- size u1))
+            last-entry (> age-in-days (get age-in-days last-entry))
+            true
+        )
+    )
+    )
+)
+
+(define-private (update-level-leaderboard (token-id uint))
+    (match (map-get? pets token-id)
+        pet-data
+        (let (
+            (pet-level (get level pet-data))
+            (pet-xp (get xp pet-data))
+            (pet-name (get name pet-data))
+            (pet-owner (get owner pet-data))
+        )
+        (if (should-be-on-level-leaderboard pet-level pet-xp)
+            (begin
+                (update-sorted-level-leaderboard token-id pet-name pet-level pet-xp pet-owner)
+                true
+            )
+            false
+        )
+        )
+        false
+    )
+)
+
+(define-private (update-sorted-level-leaderboard (token-id uint) (pet-name (string-ascii 32)) (level uint) (xp uint) (owner principal))
+    (let (
+        (current-size (var-get leaderboard-level-size))
+        (max-entries (var-get max-leaderboard-entries))
+    )
+    (if (< current-size max-entries)
+        (begin
+            (map-set leaderboard-by-level current-size { token-id: token-id, pet-name: pet-name, level: level, xp: xp, owner: owner })
+            (var-set leaderboard-level-size (+ current-size u1))
+        )
+        (map-set leaderboard-by-level (- max-entries u1) { token-id: token-id, pet-name: pet-name, level: level, xp: xp, owner: owner })
+    )
+    )
+)
+
+(define-private (update-interactions-leaderboard (token-id uint))
+    (match (map-get? pets token-id)
+        pet-data
+        (let (
+            (pet-interactions (get interactions pet-data))
+            (pet-name (get name pet-data))
+            (pet-owner (get owner pet-data))
+        )
+        (if (should-be-on-interactions-leaderboard pet-interactions)
+            (begin
+                (update-sorted-interactions-leaderboard token-id pet-name pet-interactions pet-owner)
+                true
+            )
+            false
+        )
+        )
+        false
+    )
+)
+
+(define-private (update-sorted-interactions-leaderboard (token-id uint) (pet-name (string-ascii 32)) (interactions uint) (owner principal))
+    (let (
+        (current-size (var-get leaderboard-interactions-size))
+        (max-entries (var-get max-leaderboard-entries))
+    )
+    (if (< current-size max-entries)
+        (begin
+            (map-set leaderboard-by-interactions current-size { token-id: token-id, pet-name: pet-name, interactions: interactions, owner: owner })
+            (var-set leaderboard-interactions-size (+ current-size u1))
+        )
+        (map-set leaderboard-by-interactions (- max-entries u1) { token-id: token-id, pet-name: pet-name, interactions: interactions, owner: owner })
+    )
+    )
+)
+
 (define-public (mint-pet (name (string-ascii 32)))
     (let (
         (token-id (+ (var-get last-token-id) u1))
@@ -359,6 +541,8 @@
     
     (update-player-stats tx-sender u0 u1 u0)
     (check-and-unlock-achievements tx-sender)
+    (update-level-leaderboard token-id)
+    (update-interactions-leaderboard token-id)
     (ok true)
     )
 )
@@ -402,6 +586,8 @@
     
     (update-player-stats tx-sender u0 u1 u0)
     (check-and-unlock-achievements tx-sender)
+    (update-level-leaderboard token-id)
+    (update-interactions-leaderboard token-id)
     (ok true)
     )
 )
@@ -463,6 +649,8 @@
     
     (update-player-stats tx-sender u0 u1 u0)
     (check-and-unlock-achievements tx-sender)
+    (update-level-leaderboard token-id)
+    (update-interactions-leaderboard token-id)
     (ok true)
     )
 )
