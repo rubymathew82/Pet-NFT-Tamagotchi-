@@ -709,3 +709,48 @@
         (ok true)
     )
 )
+
+(define-constant price-base u1000)
+(define-constant price-level-mul u200)
+(define-constant price-xp-div u10)
+(define-constant price-interaction-mul u5)
+(define-constant price-age-mul u3)
+
+(define-read-only (get-suggested-price (token-id uint))
+    (match (map-get? pets token-id)
+        pet-data
+        (let (
+            (level (get level pet-data))
+            (xp (get xp pet-data))
+            (interactions (get interactions pet-data))
+            (age-in-days (/ (- stacks-block-height (get birth-block pet-data)) blocks-per-day))
+            (base price-base)
+            (level-factor (* level price-level-mul))
+            (xp-factor (/ xp price-xp-div))
+            (interaction-factor (* interactions price-interaction-mul))
+            (age-factor (* age-in-days price-age-mul))
+            (price (+ base (+ level-factor (+ xp-factor (+ interaction-factor age-factor)))))
+        )
+        (ok price))
+        (err err-token-not-found)
+    )
+)
+
+(define-public (list-pet-suggested (token-id uint))
+    (begin
+        (asserts! (is-eq (some tx-sender) (nft-get-owner? pet-tamagotchi token-id)) (err err-not-token-owner))
+        (asserts! (is-pet-alive token-id) (err err-pet-dead))
+        (match (get-suggested-price token-id)
+            computed-price
+            (begin
+                (map-set pet-listings token-id {
+                    seller: tx-sender,
+                    price: computed-price,
+                    listed-at: stacks-block-height
+                })
+                (ok true)
+            )
+            error (err error)
+        )
+    )
+)
